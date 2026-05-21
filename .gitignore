@@ -1,0 +1,14 @@
+.terraform/
+terraform.tfstate
+terraform.tfstate.*
+.env
+vendor/
+docker-data/
+node_modules/
+.next/
+__pycache__/
+.pytest_cache/
+.venv/
+dist/
+build/
+reports/generated/
