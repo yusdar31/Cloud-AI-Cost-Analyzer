@@ -1,24 +1,27 @@
 import "./globals.css";
 import type { Metadata } from "next";
+import { AiChatBot } from "./components/AiChatBot"; // Added by Antigravity
 import type { ReactNode } from "react";
-import { Inter } from "next/font/google";
+import { Manrope } from "next/font/google";
 
-const inter = Inter({
+const manrope = Manrope({
   subsets: ["latin"],
-  variable: "--font-inter",
+  variable: "--font-manrope",
   display: "swap",
 });
 
 export const metadata: Metadata = {
-  title: "CloudCost AI Advisor — AWS FinOps Intelligence",
-  description:
-    "Platform AI-powered FinOps untuk memonitor, menganalisa, dan mengoptimalkan biaya AWS secara otomatis.",
+  title: "CloudCost Analytics",
+  description: "AI-powered AWS cost analytics, optimization findings, and recommendation workspace.",
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    <html lang="en" className={inter.variable}>
-      <body>{children}</body>
+    <html lang="en" className={manrope.variable}>
+      <body>
+        {children}
+        <AiChatBot />
+      </body>
     </html>
   );
 }

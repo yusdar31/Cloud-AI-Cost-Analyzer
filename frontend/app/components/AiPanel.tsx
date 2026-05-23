@@ -1,24 +1,20 @@
 "use client";
 
+import Link from "next/link";
 import { useState, useTransition } from "react";
-import type { Recommendation } from "../../lib/api";
+import { MarkdownContent } from "./MarkdownContent";
+import type { Recommendation, ReportHistoryItem } from "../../lib/api";
 
 type AiPanelProps = {
   initialRec: Recommendation;
+  initialReports: ReportHistoryItem[];
   findingsCount: number;
+  currentUserRole?: "admin" | "reviewer" | "viewer";
 };
-
-const BACKEND = process.env.NEXT_PUBLIC_BACKEND_ORIGIN ?? "http://localhost:8000";
 
 type ExportState = "idle" | "loading" | "done" | "error";
 
-function SparkIcon() {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M13 2 5 14h5l-1 8 8-12h-5l1-8Z" />
-    </svg>
-  );
-}
+const BACKEND = process.env.NEXT_PUBLIC_BACKEND_ORIGIN ?? "http://localhost:8000";
 
 function RefreshIcon({ spinning }: { spinning: boolean }) {
   return (
@@ -26,46 +22,88 @@ function RefreshIcon({ spinning }: { spinning: boolean }) {
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      strokeWidth="2"
+      strokeWidth="1.9"
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden="true"
       style={{ animation: spinning ? "spin 1s linear infinite" : undefined }}
     >
-      <path d="M3 12a9 9 0 0 1 15-6.7L21 8M3 12l3-2.7a9 9 0 0 0 15 6.7" />
+      <path d="M3 12a9 9 0 0 1 15-6.7L21 8" />
+      <path d="M21 3v5h-5" />
+      <path d="M21 12a9 9 0 0 1-15 6.7L3 16" />
+      <path d="M3 21v-5h5" />
     </svg>
   );
 }
 
 function DownloadIcon() {
   return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-      <polyline points="7 10 12 15 17 10" />
-      <line x1="12" y1="15" x2="12" y2="3" />
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M12 3v11" />
+      <path d="m7 10 5 5 5-5" />
+      <path d="M4 19h16" />
     </svg>
   );
 }
 
-export function AiPanel({ initialRec, findingsCount }: AiPanelProps) {
-  const [rec, setRec] = useState<Recommendation>(initialRec);
+function formatDateLabel(value: string) {
+  return new Date(value).toLocaleString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+export function AiPanel({ initialRec, initialReports, findingsCount, currentUserRole = "viewer" }: AiPanelProps) {
+  const [recommendation, setRecommendation] = useState<Recommendation>(initialRec);
+  const [reports, setReports] = useState<ReportHistoryItem[]>(initialReports);
   const [isPending, startTransition] = useTransition();
   const [refreshError, setRefreshError] = useState(false);
   const [exportStates, setExportStates] = useState<Record<string, ExportState>>({
-    md: "idle", pdf: "idle", csv: "idle",
+    md: "idle",
+    pdf: "idle",
+    csv: "idle",
   });
 
-  function refreshRec() {
+  function refreshRecommendation() {
+    if (currentUserRole === "viewer") return;
+    setRefreshError(false);
+
+    startTransition(async () => {
+      try {
+        const response = await fetch(`${BACKEND}/api/v1/recommendations/refresh`, {
+          method: "POST",
+          cache: "no-store",
+          credentials: "include",
+        });
+
+        if (!response.ok) throw new Error("Failed to refresh");
+        const nextRecommendation = await response.json();
+        setRecommendation(nextRecommendation);
+
+        const reportsResponse = await fetch(`${BACKEND}/api/v1/reports`, { cache: "no-store", credentials: "include" });
+        if (reportsResponse.ok) {
+          const nextReports = (await reportsResponse.json()) as ReportHistoryItem[];
+          setReports(nextReports);
+        }
+      } catch {
+        setRefreshError(true);
+      }
+    });
+  }
+
+  function selectReport(reportId: number) {
+    if (reportId === recommendation.id) return;
+
     setRefreshError(false);
     startTransition(async () => {
       try {
-        const res = await fetch(`${BACKEND}/api/v1/recommendations/refresh`, {
-          method: "POST",
-          cache: "no-store",
-        });
-        if (!res.ok) throw new Error();
-        const data = await res.json();
-        setRec(data);
+        const response = await fetch(`${BACKEND}/api/v1/reports/${reportId}`, { cache: "no-store", credentials: "include" });
+        if (!response.ok) throw new Error("Failed to load report");
+        const report = (await response.json()) as Recommendation;
+        setRecommendation(report);
       } catch {
         setRefreshError(true);
       }
@@ -73,98 +111,137 @@ export function AiPanel({ initialRec, findingsCount }: AiPanelProps) {
   }
 
   async function handleExport(format: "md" | "pdf" | "csv") {
-    setExportStates((s) => ({ ...s, [format]: "loading" }));
+    setExportStates((state) => ({ ...state, [format]: "loading" }));
+
     try {
-      const res = await fetch(`${BACKEND}/api/v1/reports/export?format=${format}`);
-      if (!res.ok) throw new Error();
-      const blob = await res.blob();
+      const query =
+        format === "csv"
+          ? `${BACKEND}/api/v1/reports/export?format=${format}`
+          : `${BACKEND}/api/v1/reports/export?format=${format}&report_id=${recommendation.id}`;
+      const response = await fetch(query, { credentials: "include" });
+      if (!response.ok) throw new Error("Failed to export report");
+
+      const blob = await response.blob();
       const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `cloudcost-report.${format}`;
-      a.click();
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `cloudcost-report.${format}`;
+      link.click();
       URL.revokeObjectURL(url);
-      setExportStates((s) => ({ ...s, [format]: "done" }));
-      setTimeout(() => setExportStates((s) => ({ ...s, [format]: "idle" })), 2500);
+
+      setExportStates((state) => ({ ...state, [format]: "done" }));
     } catch {
-      setExportStates((s) => ({ ...s, [format]: "error" }));
-      setTimeout(() => setExportStates((s) => ({ ...s, [format]: "idle" })), 2500);
+      setExportStates((state) => ({ ...state, [format]: "error" }));
+    } finally {
+      setTimeout(() => {
+        setExportStates((state) => ({ ...state, [format]: "idle" }));
+      }, 2200);
     }
   }
 
-  const recDate = new Date(rec.generated_at).toLocaleDateString("id-ID", {
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-
-  const exportLabels: Record<string, Record<ExportState, string>> = {
-    md:  { idle: "Markdown", loading: "Mengunduh…", done: "✓ Terunduh!", error: "✕ Gagal" },
-    pdf: { idle: "PDF",      loading: "Mengunduh…", done: "✓ Terunduh!", error: "✕ Gagal" },
-    csv: { idle: "CSV",      loading: "Mengunduh…", done: "✓ Terunduh!", error: "✕ Gagal" },
+  const exportLabels: Record<"md" | "pdf" | "csv", Record<ExportState, string>> = {
+    md: { idle: "Markdown", loading: "Preparing...", done: "Downloaded", error: "Try again" },
+    pdf: { idle: "PDF", loading: "Preparing...", done: "Downloaded", error: "Try again" },
+    csv: { idle: "CSV", loading: "Preparing...", done: "Downloaded", error: "Try again" },
   };
+
+  const generatedAt = formatDateLabel(recommendation.generated_at);
 
   return (
     <div className="ai-panel">
       <div className="ai-head">
-        <div className="ai-icon-wrap">
-          <SparkIcon />
+        <div>
+          <p className="ai-kicker">AI Advisor</p>
+          <h3>Recommendation Summary</h3>
+          <p className="ai-meta">Updated {generatedAt}</p>
         </div>
-        <div className="ai-head-text">
-          <h3>AI Advisor</h3>
-          <p>Diperbarui {recDate}</p>
-        </div>
-        <button
-          className="refresh-btn"
-          onClick={refreshRec}
-          disabled={isPending}
-          aria-label="Perbarui rekomendasi AI"
-          title="Perbarui rekomendasi AI"
-        >
+
+        <button type="button" className="refresh-btn" onClick={refreshRecommendation} disabled={isPending || currentUserRole === "viewer"}>
           <RefreshIcon spinning={isPending} />
-          {isPending ? "Memproses…" : "Refresh"}
+          <span>{currentUserRole === "viewer" ? "Reviewer access needed" : isPending ? "Refreshing..." : "Refresh Insight"}</span>
         </button>
       </div>
 
-      {refreshError && (
+      {refreshError ? (
         <div className="ai-error-banner" role="alert">
-          Gagal memperbarui rekomendasi. Coba lagi.
+          The recommendation service could not be refreshed. Showing the latest successful summary.
         </div>
-      )}
+      ) : null}
 
       <div className={`ai-body${isPending ? " ai-body-loading" : ""}`}>
-        <p className="ai-summary">{rec.ai_summary}</p>
+        <p className="ai-summary">{recommendation.ai_summary}</p>
 
-        {rec.top_opportunity && (
+        {recommendation.top_opportunity ? (
           <div className="ai-opportunity">
-            <span className="ai-opportunity-badge">🎯 Peluang Terbaik</span>
-            <p>{rec.top_opportunity}</p>
+            <span className="ai-opportunity-badge">Top opportunity</span>
+            <p>{recommendation.top_opportunity}</p>
           </div>
-        )}
+        ) : null}
 
         <div className="ai-stats">
           <div className="ai-stat">
-            <span className="ai-stat-label">Rekomendasi Aktif</span>
+            <span className="ai-stat-label">Open findings</span>
             <strong>{findingsCount}</strong>
           </div>
+          <div className="ai-stat">
+            <span className="ai-stat-label">Report exports</span>
+            <strong>3</strong>
+          </div>
+        </div>
+      </div>
+
+      <div className="report-preview-card">
+        <div className="report-preview-head">
+          <span className="ai-exports-label">Report preview</span>
+          <Link href={`/reports/${recommendation.id}`} className="report-preview-link">
+            Open full report
+          </Link>
+        </div>
+
+        <div className="report-preview-body">
+          <MarkdownContent content={recommendation.markdown_body} compact />
         </div>
       </div>
 
       <div className="ai-exports">
-        <span className="ai-exports-label">Ekspor Laporan</span>
+        <span className="ai-exports-label">Download report</span>
+
         <div className="export-buttons">
-          {(["md", "pdf", "csv"] as const).map((fmt) => (
+          {(["md", "pdf", "csv"] as const).map((format) => (
             <button
-              key={fmt}
-              className={`export-btn export-${exportStates[fmt]}`}
-              onClick={() => handleExport(fmt)}
-              disabled={exportStates[fmt] === "loading"}
-              aria-label={`Ekspor laporan sebagai ${fmt.toUpperCase()}`}
+              key={format}
+              type="button"
+              className={`export-btn export-${exportStates[format]}`}
+              onClick={() => handleExport(format)}
+              disabled={exportStates[format] === "loading"}
             >
               <DownloadIcon />
-              {exportLabels[fmt][exportStates[fmt]]}
+              <span>{exportLabels[format][exportStates[format]]}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="report-history">
+        <div className="report-history-head">
+          <span className="ai-exports-label">Report history</span>
+          <strong>{reports.length} saved</strong>
+        </div>
+
+        <div className="report-history-list">
+          {reports.map((report) => (
+            <button
+              type="button"
+              key={report.id}
+              className={`report-history-item${report.id === recommendation.id ? " active" : ""}`}
+              onClick={() => selectReport(report.id)}
+              disabled={isPending}
+            >
+              <div>
+                <strong>{report.top_opportunity}</strong>
+                <span>{formatDateLabel(report.generated_at)}</span>
+              </div>
+              <p>{report.ai_summary}</p>
             </button>
           ))}
         </div>

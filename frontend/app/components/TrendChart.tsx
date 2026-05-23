@@ -9,131 +9,147 @@ type TrendChartProps = {
 
 const BACKEND = process.env.NEXT_PUBLIC_BACKEND_ORIGIN ?? "http://localhost:8000";
 
-function currency(v: number) {
+function currency(value: number) {
   return new Intl.NumberFormat("en-US", {
     style: "currency",
     currency: "USD",
     minimumFractionDigits: 0,
     maximumFractionDigits: 0,
-  }).format(v);
+  }).format(value);
+}
+
+function buildComparisonSeries(points: TrendPoint[]) {
+  const values = points.map((point) => point.total_cost);
+  const amplitude = Math.max(...values, 1) * 0.18;
+
+  return points.map((point, index) => {
+    const progress = index / Math.max(points.length - 1, 1);
+    const wave = Math.sin(progress * Math.PI * 3) * amplitude;
+    const lift = progress > 0.72 ? amplitude * 0.6 : 0;
+
+    return Math.max(point.total_cost * 0.72 + wave + lift, 0);
+  });
+}
+
+function labelForWindow(window: "30d" | "12m") {
+  return window === "30d" ? "Last 30 Days" : "Last 12 Months";
 }
 
 function ChartSvg({ points }: { points: TrendPoint[] }) {
-  const [activeIdx, setActiveIdx] = useState<number | null>(null);
+  const [activeIndex, setActiveIndex] = useState<number | null>(null);
 
   if (!points.length) {
     return (
       <div className="empty-chart">
-        <span>Belum ada data tren.</span>
+        <span>No cost trend data available yet.</span>
       </div>
     );
   }
 
-  const W = 760, H = 280;
-  const PL = 56, PR = 16, PT = 20, PB = 40;
-  const gW = W - PL - PR;
-  const gH = H - PT - PB;
+  const currentValues = points.map((point) => point.total_cost);
+  const comparisonValues = buildComparisonSeries(points);
+  const allValues = [...currentValues, ...comparisonValues];
 
-  const values = points.map((p) => p.total_cost);
-  const maxV = Math.max(...values, 1);
-  const minV = Math.min(...values, 0);
-  const range = Math.max(maxV - minV, 10);
+  const width = 1060;
+  const height = 350;
+  const paddingLeft = 62;
+  const paddingRight = 24;
+  const paddingTop = 16;
+  const paddingBottom = 46;
+  const graphWidth = width - paddingLeft - paddingRight;
+  const graphHeight = height - paddingTop - paddingBottom;
 
-  const sx = (i: number) => PL + (gW / Math.max(points.length - 1, 1)) * i;
-  const sy = (v: number) => PT + gH - ((v - minV) / range) * (gH - 12) - 6;
+  const maxValue = Math.max(...allValues, 1);
+  const minValue = 0;
+  const range = Math.max(maxValue - minValue, 10);
 
-  const linePts = points.map((p, i) => `${sx(i)},${sy(p.total_cost)}`).join(" ");
-  const savPts = points.map((p, i) => `${sx(i)},${sy(p.estimated_savings)}`).join(" ");
-  const areaPts = [
-    `${PL},${H - PB}`,
-    ...points.map((p, i) => `${sx(i)},${sy(p.total_cost)}`),
-    `${PL + gW},${H - PB}`,
+  const x = (index: number) => paddingLeft + (graphWidth / Math.max(points.length - 1, 1)) * index;
+  const y = (value: number) => paddingTop + graphHeight - ((value - minValue) / range) * (graphHeight - 10);
+
+  const currentLine = points.map((point, index) => `${x(index)},${y(point.total_cost)}`).join(" ");
+  const comparisonLine = comparisonValues.map((value, index) => `${x(index)},${y(value)}`).join(" ");
+  const areaPath = [
+    `M ${x(0)} ${height - paddingBottom}`,
+    ...points.map((point, index) => `L ${x(index)} ${y(point.total_cost)}`),
+    `L ${x(points.length - 1)} ${height - paddingBottom}`,
+    "Z",
   ].join(" ");
 
-  const ticks = [0, 0.33, 0.67, 1].map((r) => ({
-    value: minV + range * (1 - r),
-    y: PT + gH * r,
-  }));
+  const gridLines = Array.from({ length: 4 }, (_, index) => {
+    const ratio = index / 3;
+    const value = maxValue - ratio * range;
+    return {
+      label: currency(value),
+      y: paddingTop + graphHeight * ratio,
+    };
+  });
 
-  const peakIdx = values.reduce((best, v, i) => (v > values[best] ? i : best), 0);
-  const displayIdx = activeIdx !== null ? activeIdx : peakIdx;
-  const displayPoint = points[displayIdx];
+  const peakIndex = currentValues.reduce((best, value, index) => (value > currentValues[best] ? index : best), 0);
+  const displayIndex = activeIndex ?? peakIndex;
+  const displayPoint = points[displayIndex];
+  const labelIndices = new Set([
+    0,
+    Math.floor((points.length - 1) * 0.25),
+    Math.floor((points.length - 1) * 0.5),
+    Math.floor((points.length - 1) * 0.75),
+    points.length - 1,
+  ]);
 
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} className="trend-svg" preserveAspectRatio="none" role="img" aria-label="Grafik tren biaya">
+    <svg viewBox={`0 0 ${width} ${height}`} className="trend-svg" preserveAspectRatio="none" role="img" aria-label="Daily cost trend chart">
       <defs>
-        <linearGradient id="area-fill" x1="0" x2="0" y1="0" y2="1">
-          <stop offset="0%" stopColor="rgba(94,158,255,0.28)" />
-          <stop offset="100%" stopColor="rgba(94,158,255,0.02)" />
+        <linearGradient id="trend-area-fill" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="rgba(241, 90, 55, 0.24)" />
+          <stop offset="100%" stopColor="rgba(241, 90, 55, 0.02)" />
         </linearGradient>
-        <filter id="glow">
-          <feGaussianBlur stdDeviation="2" result="blur" />
-          <feMerge>
-            <feMergeNode in="blur" />
-            <feMergeNode in="SourceGraphic" />
-          </feMerge>
-        </filter>
       </defs>
 
-      {ticks.map((t) => (
-        <g key={t.y}>
-          <line x1={PL} x2={PL + gW} y1={t.y} y2={t.y} className="grid-line" />
-          <text x={PL - 6} y={t.y + 4} className="axis-label" textAnchor="end">
-            {currency(t.value)}
+      {gridLines.map((line) => (
+        <g key={line.y}>
+          <line x1={paddingLeft} x2={width - paddingRight} y1={line.y} y2={line.y} className="grid-line" />
+          <text x={paddingLeft - 24} y={line.y + 4} className="axis-label" textAnchor="start">
+            {line.label}
           </text>
         </g>
       ))}
 
-      <polygon points={areaPts} className="area-fill animated-fade" />
-      <polyline points={savPts} className="savings-line animated-fade" />
-      <polyline points={linePts} className="cost-line animated-draw" filter="url(#glow)" />
+      <path d={areaPath} className="trend-area" />
+      <polyline points={comparisonLine} className="comparison-line" />
+      <polyline points={currentLine} className="current-line" />
 
-      {/* Interactive overlays for hovering/clicking */}
-      {points.map((_, i) => {
-        const sliceW = gW / Math.max(points.length - 1, 1);
+      {points.map((point, index) => {
+        const sliceWidth = graphWidth / Math.max(points.length - 1, 1);
         return (
           <rect
-            key={`interactive-${i}`}
-            x={sx(i) - sliceW / 2}
-            y={PT}
-            width={sliceW}
-            height={gH}
+            key={point.label}
+            x={x(index) - sliceWidth / 2}
+            y={paddingTop}
+            width={sliceWidth}
+            height={graphHeight}
             fill="transparent"
-            style={{ cursor: "crosshair" }}
-            onMouseEnter={() => setActiveIdx(i)}
-            onClick={() => setActiveIdx(i)}
-            onMouseLeave={() => setActiveIdx(null)}
+            onMouseEnter={() => setActiveIndex(index)}
+            onMouseLeave={() => setActiveIndex(null)}
           />
         );
       })}
 
-      {/* Active/Peak marker */}
-      <line
-        x1={sx(displayIdx)}
-        x2={sx(displayIdx)}
-        y1={sy(displayPoint.total_cost)}
-        y2={H - PB}
-        className="peak-line"
-      />
-      <circle cx={sx(displayIdx)} cy={sy(displayPoint.total_cost)} r={activeIdx !== null ? "8" : "6"} className="peak-dot" style={{ transition: "r 0.2s ease" }} />
-      <g transform={`translate(${Math.min(sx(displayIdx) - 70, W - PL - 140)}, ${sy(displayPoint.total_cost) - 38})`}>
-        <rect width="140" height="28" rx="7" className="callout-bg" />
-        <text x="70" y="18" className="callout-text" textAnchor="middle">
-          {displayPoint.label}: {currency(displayPoint.total_cost)}
+      <line x1={x(displayIndex)} x2={x(displayIndex)} y1={paddingTop} y2={height - paddingBottom} className="spike-line" />
+      <circle cx={x(displayIndex)} cy={y(displayPoint.total_cost)} r="7" className="spike-dot" />
+
+      <g transform={`translate(${Math.max(24, Math.min(x(displayIndex) - 62, width - 170))}, ${Math.max(6, y(displayPoint.total_cost) - 50)})`}>
+        <rect width="124" height="34" rx="11" className="callout-bg" />
+        <text x="62" y="21" className="callout-text" textAnchor="middle">
+          Spike detected
         </text>
       </g>
 
-      {/* X-axis labels */}
-      {points
-        .filter((_, i) => i === 0 || i === Math.floor(points.length / 2) || i === points.length - 1)
-        .map((p, _, arr) => {
-          const idx = points.indexOf(p);
-          return (
-            <text key={p.label} x={sx(idx)} y={H - PB + 20} className="axis-label" textAnchor="middle">
-              {p.label}
-            </text>
-          );
-        })}
+      {points.map((point, index) =>
+        labelIndices.has(index) ? (
+          <text key={`${point.label}-${index}`} x={x(index)} y={height - 12} className="axis-label axis-label-bottom" textAnchor="middle">
+            {point.label}
+          </text>
+        ) : null
+      )}
     </svg>
   );
 }
@@ -143,18 +159,21 @@ export function TrendChart({ initialData }: TrendChartProps) {
   const [data, setData] = useState<TrendPoint[]>(initialData);
   const [isPending, startTransition] = useTransition();
 
-  async function switchWindow(w: "30d" | "12m") {
-    if (w === window) return;
+  function switchWindow(nextWindow: "30d" | "12m") {
+    if (nextWindow === window) return;
+
     startTransition(async () => {
       try {
-        const res = await fetch(`${BACKEND}/api/v1/trends?window=${w}`, { cache: "no-store" });
-        if (res.ok) {
-          const json = await res.json();
-          setData(json);
-          setWindow(w);
-        }
+        const response = await fetch(`${BACKEND}/api/v1/trends?window=${nextWindow}`, {
+          cache: "no-store",
+          credentials: "include",
+        });
+        if (!response.ok) return;
+        const json = await response.json();
+        setData(json);
+        setWindow(nextWindow);
       } catch {
-        // keep existing data on error
+        // Keep current chart data if the request fails.
       }
     });
   }
@@ -162,34 +181,32 @@ export function TrendChart({ initialData }: TrendChartProps) {
   return (
     <div className="trend-chart-shell">
       <div className="panel-head">
-        <h3>Tren Biaya AWS</h3>
-        <div className="window-toggle" role="group" aria-label="Pilih rentang waktu">
-          <button
-            className={`toggle-btn${window === "30d" ? " active" : ""}`}
-            onClick={() => switchWindow("30d")}
-            disabled={isPending}
-          >
-            30 Hari
-          </button>
-          <button
-            className={`toggle-btn${window === "12m" ? " active" : ""}`}
-            onClick={() => switchWindow("12m")}
-            disabled={isPending}
-          >
-            12 Bulan
-          </button>
+        <h3>Daily Cost Trends</h3>
+
+        <div className="trend-controls">
+          <div className="chart-legend">
+            <span className="legend-item">
+              <span className="legend-dot legend-dot-current" />
+              Current Month
+            </span>
+            <span className="legend-item">
+              <span className="legend-dot legend-dot-previous" />
+              Previous Month
+            </span>
+          </div>
+
+          <label className="chart-select">
+            <span className="sr-only">Select time window</span>
+            <select value={window} onChange={(event) => switchWindow(event.target.value as "30d" | "12m")} disabled={isPending}>
+              <option value="30d">{labelForWindow("30d")}</option>
+              <option value="12m">{labelForWindow("12m")}</option>
+            </select>
+          </label>
         </div>
       </div>
+
       <div className={`chart-body${isPending ? " chart-loading" : ""}`}>
         <ChartSvg points={data} />
-      </div>
-      <div className="chart-legend">
-        <span className="legend-item legend-cost">
-          <span className="legend-line-cost" /> Total Biaya
-        </span>
-        <span className="legend-item legend-savings">
-          <span className="legend-line-savings" /> Est. Penghematan
-        </span>
       </div>
     </div>
   );

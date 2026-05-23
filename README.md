@@ -89,6 +89,7 @@ terraform apply
 ## Notes
 
 - Without `OPENAI_API_KEY`, the platform still generates deterministic FinOps recommendations.
+- `OPENAI_API_BASE` and `OPENAI_MODEL` can point both the AI summary and in-app chatbot to any OpenAI-compatible provider endpoint.
 - Telegram delivery is skipped automatically if `TELEGRAM_BOT_TOKEN` or `TELEGRAM_CHAT_ID` is missing.
 - Exported reports are generated from the latest saved recommendation report.
 - `docker-compose.yml` now includes health checks so backend, agent, and bot wait for dependencies before starting work.

@@ -7,4 +7,4 @@ boto3==1.38.27
 httpx==0.28.1
 reportlab==4.4.1
 apscheduler==3.10.4
-
+cryptography==42.0.5

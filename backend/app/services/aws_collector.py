@@ -14,16 +14,33 @@ from app.models import CostSummary, Finding, ServiceCost
 from app.services.demo_data import dashboard_seed
 
 
+from sqlalchemy import select
+from app.models import AWSAccount
+from app.core.crypto import decrypt_secret
+
 class AWSCollector:
-    def __init__(self, settings: Settings) -> None:
+    def __init__(self, settings: Settings, db_session: Session = None) -> None:
         self.settings = settings
-        self.session_factory = boto3.session.Session(
-            aws_access_key_id=settings.aws_access_key_id,
-            aws_secret_access_key=settings.aws_secret_access_key,
-            aws_session_token=settings.aws_session_token,
-            region_name=settings.aws_region,
-        )
         self.boto_config = BotoConfig(retries={"max_attempts": 3, "mode": "standard"})
+        
+        # Determine AWS credentials
+        access_key = settings.aws_access_key_id
+        secret_key = settings.aws_secret_access_key
+        region = settings.aws_region
+        
+        if db_session:
+            active_acc = db_session.scalars(select(AWSAccount).where(AWSAccount.is_active == True).limit(1)).first()
+            if active_acc:
+                access_key = active_acc.access_key_id
+                secret_key = decrypt_secret(active_acc.secret_access_key)
+                region = active_acc.region
+        
+        self.session_factory = boto3.session.Session(
+            aws_access_key_id=access_key,
+            aws_secret_access_key=secret_key,
+            aws_session_token=settings.aws_session_token,
+            region_name=region,
+        )
 
     def collect(self, session: Session) -> dict:
         if self.settings.use_demo_data:

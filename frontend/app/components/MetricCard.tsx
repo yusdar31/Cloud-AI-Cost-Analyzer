@@ -9,6 +9,7 @@ type MetricCardProps = {
   footerVariant?: "neutral" | "danger" | "success";
   icon: ReactNode;
   iconVariant?: "default" | "highlight";
+  valueVariant?: "default" | "accent";
   prefix?: string;
 };
 
@@ -57,6 +58,7 @@ export function MetricCard({
   footerVariant = "neutral",
   icon,
   iconVariant = "default",
+  valueVariant = "default",
   prefix = "$",
 }: MetricCardProps) {
   const animated = useCountUp(value);
@@ -69,7 +71,11 @@ export function MetricCard({
           {icon}
         </div>
       </div>
-      <strong className={`metric-value${iconVariant === "highlight" ? " metric-value-highlight" : ""}`}>
+      <strong
+        className={`metric-value${iconVariant === "highlight" ? " metric-value-highlight" : ""}${
+          valueVariant === "accent" ? " metric-value-accent" : ""
+        }`}
+      >
         {prefix === "$" ? formatCurrency(animated) : `${animated.toFixed(0)}${prefix}`}
       </strong>
       <p className={`metric-foot metric-foot-${footerVariant}`}>{footer}</p>
